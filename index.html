@@ -2,7 +2,7 @@
 <html lang="de">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>WikiScroll</title>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -19,7 +19,7 @@ h1,h2{font-family:"Space Grotesk",sans-serif;line-height:1.05;margin:0}
 button{font:inherit;cursor:pointer}
 button:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 
-#pick{height:100%;overflow:auto;padding:max(48px,8vh) 20px 40px;max-width:640px;margin:auto}
+#pick{height:100%;overflow:auto;padding:calc(max(48px,8vh) + env(safe-area-inset-top)) 20px 40px;max-width:640px;margin:auto}
 #pick h1{font-size:clamp(36px,8vw,52px)}
 #pick p{color:#bbb;margin:12px 0 28px}
 #chips{display:flex;flex-wrap:wrap;gap:10px}
@@ -35,13 +35,13 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset
 .body{position:relative;z-index:1;padding:24px 76px calc(28px + env(safe-area-inset-bottom)) 20px;max-width:720px}
 .tag{display:inline-block;background:var(--acc);color:#000;font-size:13px;font-weight:600;padding:2px 10px;border-radius:99px;margin-bottom:10px}
 .card h2{font-size:clamp(28px,6vw,44px);margin-bottom:12px}
-.card p{margin:0 0 12px;max-height:40vh;overflow:auto}
+.card p{margin:0 0 12px}
 .card a{color:var(--acc);font-weight:600}
 .side{position:absolute;z-index:2;right:12px;bottom:calc(40px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px}
 .side button{width:52px;height:52px;border-radius:50%;border:0;background:rgba(255,255,255,.15);color:#fff;font-size:22px;backdrop-filter:blur(6px)}
 .side .on{background:var(--acc);color:#000}
 .say{background:rgba(255,255,255,.35)}
-#top{position:fixed;z-index:3;top:12px;left:12px;right:12px;display:none;justify-content:space-between;pointer-events:none}
+#top{position:fixed;z-index:3;top:calc(8px + env(safe-area-inset-top));left:12px;right:12px;display:none;justify-content:space-between;pointer-events:none}
 #top button{pointer-events:auto;min-height:44px;padding:0 16px;border-radius:99px;border:0;background:rgba(0,0,0,.55);color:#fff;backdrop-filter:blur(6px)}
 .msg{height:100%;display:grid;place-items:center;scroll-snap-align:start;color:#999;text-align:center;padding:20px}
 @media(prefers-reduced-motion:reduce){#feed{scroll-behavior:auto}}
@@ -92,21 +92,21 @@ async function fetchBatch() {
   const topic = [...chosen][Math.floor(Math.random() * chosen.size)];
   const p = new URLSearchParams({
     action:"query", format:"json", origin:"*", generator:"search",
-    gsrsearch:`deepcat:"${TOPICS[topic]}" -hastemplate:Begriffsklärung`, gsrsort:"random", gsrlimit:"8", gsrnamespace:"0",
-    prop:"extracts|pageimages|info", inprop:"url", exintro:"1", explaintext:"1", exsentences:"4", exlimit:"8",
+    gsrsearch:`deepcat:"${TOPICS[topic]}" -hastemplate:Begriffsklärung`, gsrsort:"random", gsrlimit:"20", gsrnamespace:"0",
+    prop:"extracts|pageimages|info", inprop:"url", exintro:"1", explaintext:"1", exsentences:"4", exlimit:"20",
     piprop:"thumbnail", pithumbsize:"1080"
   });
   const r = await fetch("https://de.wikipedia.org/w/api.php?" + p);
   if (!r.ok) throw new Error(r.status);
   const pages = Object.values((await r.json()).query?.pages || {});
-  // nur Artikel mit genug Text, keine Duplikate
-  return pages.filter(x => x.extract?.length > 120 && !seen.has(x.pageid)).map(x => (seen.add(x.pageid), {...x, topic}));
+  // nur Artikel mit Bild und genug Text, keine Duplikate
+  return pages.filter(x => x.thumbnail && x.extract?.length > 120 && !seen.has(x.pageid)).map(x => (seen.add(x.pageid), {...x, topic}));
 }
 
 function card(x) {
   const el = document.createElement("article");
   el.className = "card";
-  el.innerHTML = `${x.thumbnail ? `<img src="${esc(x.thumbnail.source)}" alt="" loading="lazy">` : ""}
+  el.innerHTML = `${x.thumbnail ? `<img src="${esc(x.thumbnail.source)}" alt="" onerror="this.remove()">` : ""}
     <div class="body"><span class="tag">${esc(x.topic)}</span><h2>${esc(x.title)}</h2>
     <p>${esc(x.extract)}</p><a href="${esc(x.fullurl)}" target="_blank" rel="noopener">Ganzen Artikel lesen →</a></div>
     <div class="side"><button class="say" aria-label="Vorlesen">▶</button><button class="like" aria-label="Gefällt mir" aria-pressed="false">♥</button></div>`;
@@ -138,7 +138,8 @@ function pickVoice() {
   const de = speechSynthesis.getVoices().filter(v => v.lang.startsWith("de"));
   const score = v => {
     const i = FEMALE.findIndex(n => v.name.includes(n));
-    return (i < 0 ? 99 : i) - (/Premium|Enhanced|Erweitert|Natural|Online/.test(v.name) ? 50 : 0);
+    const id = v.name + " " + v.voiceURI, q = /premium/i.test(id) ? 2 : /enhanced|erweitert|natural|online/i.test(id) ? 1 : 0;
+    return (i < 0 ? 99 : i) * 3 - q; // Anna (Premium) < Anna (Erweitert) < Anna < Petra (Premium) …
   };
   voice = de.sort((a, b) => score(a) - score(b))[0] || null;
 }
