@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WikiScroll</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="WikiScroll">
+<meta name="theme-color" content="#000000">
+<link rel="preconnect" href="https://fonts.gstatic.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--acc:#b8f5d0}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#000;color:#fff;font:16px/1.55 Inter,system-ui,sans-serif;overflow:hidden}
+h1,h2{font-family:"Space Grotesk",sans-serif;line-height:1.05;margin:0}
+button{font:inherit;cursor:pointer}
+button:focus-visible,a:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+
+#pick{height:100%;overflow:auto;padding:max(48px,8vh) 20px 40px;max-width:640px;margin:auto}
+#pick h1{font-size:clamp(36px,8vw,52px)}
+#pick p{color:#bbb;margin:12px 0 28px}
+#chips{display:flex;flex-wrap:wrap;gap:10px}
+.chip{min-height:44px;padding:8px 18px;border-radius:99px;border:2px solid #444;background:#111;color:#fff}
+.chip[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#000;font-weight:600}
+#go{margin-top:32px;width:100%;min-height:56px;border:0;border-radius:14px;background:#fff;color:#000;font-weight:700;font-size:18px}
+#go:disabled{opacity:.35;cursor:default}
+
+#feed{display:none;height:100%;overflow-y:auto;scroll-snap-type:y mandatory}
+.card{position:relative;height:100%;scroll-snap-align:start;scroll-snap-stop:always;display:flex;align-items:flex-end;overflow:hidden;background:#111}
+.card img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.card::after{content:"";position:absolute;inset:0;background:linear-gradient(transparent 25%,rgba(0,0,0,.6) 50%,#000 95%)}
+.body{position:relative;z-index:1;padding:24px 76px calc(28px + env(safe-area-inset-bottom)) 20px;max-width:720px}
+.tag{display:inline-block;background:var(--acc);color:#000;font-size:13px;font-weight:600;padding:2px 10px;border-radius:99px;margin-bottom:10px}
+.card h2{font-size:clamp(28px,6vw,44px);margin-bottom:12px}
+.card p{margin:0 0 12px;max-height:40vh;overflow:auto}
+.card a{color:var(--acc);font-weight:600}
+.side{position:absolute;z-index:2;right:12px;bottom:calc(40px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px}
+.side button{width:52px;height:52px;border-radius:50%;border:0;background:rgba(255,255,255,.15);color:#fff;font-size:22px;backdrop-filter:blur(6px)}
+.side .on{background:var(--acc);color:#000}
+.say{background:rgba(255,255,255,.35)}
+#top{position:fixed;z-index:3;top:12px;left:12px;right:12px;display:none;justify-content:space-between;pointer-events:none}
+#top button{pointer-events:auto;min-height:44px;padding:0 16px;border-radius:99px;border:0;background:rgba(0,0,0,.55);color:#fff;backdrop-filter:blur(6px)}
+.msg{height:100%;display:grid;place-items:center;scroll-snap-align:start;color:#999;text-align:center;padding:20px}
+@media(prefers-reduced-motion:reduce){#feed{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<section id="pick">
+  <h1>Was interessiert dich?</h1>
+  <p>Wähle Themen. Dein Feed zeigt dir Fakten aus Wikipedia – zum Lesen und Anhören.</p>
+  <div id="chips"></div>
+  <button id="go" disabled>Feed starten</button>
+</section>
+
+<div id="top"><button id="back">← Themen</button><button id="mute" aria-pressed="false">🔊 Ton an</button></div>
+<main id="feed" aria-live="polite"></main>
+
+<script>
+{
+// Interesse → deutsche Wikipedia-Hauptkategorie (deepcat sucht auch in Unterkategorien)
+const TOPICS = {
+  "Weltraum":"Astronomie","Geschichte":"Geschichte","Tiere":"Zoologie","Pflanzen":"Botanik",
+  "Physik":"Physik","Chemie":"Chemie","Medizin":"Medizin","Technik":"Technik",
+  "Informatik":"Informatik","Geografie":"Geographie","Kunst":"Bildende Kunst","Musik":"Musik",
+  "Film":"Film","Sport":"Sport","Philosophie":"Philosophie","Psychologie":"Psychologie",
+  "Mathematik":"Mathematik","Architektur":"Architektur","Essen & Trinken":"Lebensmittel","Mythologie":"Mythologie"
+};
+const $ = id => document.getElementById(id);
+const store = (k, v) => { try { return v === undefined ? JSON.parse(localStorage.getItem(k)) : localStorage.setItem(k, JSON.stringify(v)); } catch { return null; } };
+
+let chosen = new Set(store("wf-topics") || []);
+let muted = store("wf-muted") === true;
+let seen = new Set(), loading = false, speaking = null;
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+
+function drawChips() {
+  $("chips").innerHTML = Object.keys(TOPICS).map(t =>
+    `<button class="chip" aria-pressed="${chosen.has(t)}">${t}</button>`).join("");
+  $("go").disabled = !chosen.size;
+}
+$("chips").onclick = e => {
+  const t = e.target.closest(".chip")?.textContent; if (!t) return;
+  chosen.has(t) ? chosen.delete(t) : chosen.add(t);
+  store("wf-topics", [...chosen]); drawChips();
+};
+
+async function fetchBatch() {
+  const topic = [...chosen][Math.floor(Math.random() * chosen.size)];
+  const p = new URLSearchParams({
+    action:"query", format:"json", origin:"*", generator:"search",
+    gsrsearch:`deepcat:"${TOPICS[topic]}" -hastemplate:Begriffsklärung`, gsrsort:"random", gsrlimit:"8", gsrnamespace:"0",
+    prop:"extracts|pageimages|info", inprop:"url", exintro:"1", explaintext:"1", exsentences:"4", exlimit:"8",
+    piprop:"thumbnail", pithumbsize:"1080"
+  });
+  const r = await fetch("https://de.wikipedia.org/w/api.php?" + p);
+  if (!r.ok) throw new Error(r.status);
+  const pages = Object.values((await r.json()).query?.pages || {});
+  // nur Artikel mit genug Text, keine Duplikate
+  return pages.filter(x => x.extract?.length > 120 && !seen.has(x.pageid)).map(x => (seen.add(x.pageid), {...x, topic}));
+}
+
+function card(x) {
+  const el = document.createElement("article");
+  el.className = "card";
+  el.innerHTML = `${x.thumbnail ? `<img src="${esc(x.thumbnail.source)}" alt="" loading="lazy">` : ""}
+    <div class="body"><span class="tag">${esc(x.topic)}</span><h2>${esc(x.title)}</h2>
+    <p>${esc(x.extract)}</p><a href="${esc(x.fullurl)}" target="_blank" rel="noopener">Ganzen Artikel lesen →</a></div>
+    <div class="side"><button class="say" aria-label="Vorlesen">▶</button><button class="like" aria-label="Gefällt mir" aria-pressed="false">♥</button></div>`;
+  el.speech = `${x.title}. ${x.extract}`;
+  el.querySelector(".say").onclick = () => speak(el, true);
+  el.querySelector(".like").onclick = e => { const b = e.currentTarget, on = b.classList.toggle("on"); b.setAttribute("aria-pressed", on); };
+  io.observe(el);
+  return el;
+}
+
+async function more() {
+  if (loading) return; loading = true;
+  const feed = $("feed");
+  try {
+    let items = [];
+    for (let i = 0; i < 3 && items.length < 4; i++) items.push(...await fetchBatch());
+    feed.querySelector(".msg")?.remove();
+    items.forEach(x => feed.appendChild(card(x)));
+  } catch {
+    if (!feed.querySelector(".msg")) feed.insertAdjacentHTML("beforeend", `<div class="msg">Keine Verbindung zu Wikipedia.<br>Scroll weiter, um es erneut zu versuchen.</div>`);
+  }
+  loading = false;
+}
+
+// Die Web-Speech-API kennt kein Geschlecht: weibliche deutsche Stimmen nach Namen, Premium-Varianten zuerst
+const FEMALE = ["Anna", "Petra", "Helena", "Marlene", "Vicki", "Katja", "Hedda", "Seraphina", "Amala", "Sandy", "Shelley", "Google Deutsch"];
+let voice = null;
+function pickVoice() {
+  const de = speechSynthesis.getVoices().filter(v => v.lang.startsWith("de"));
+  const score = v => {
+    const i = FEMALE.findIndex(n => v.name.includes(n));
+    return (i < 0 ? 99 : i) - (/Premium|Enhanced|Erweitert|Natural|Online/.test(v.name) ? 50 : 0);
+  };
+  voice = de.sort((a, b) => score(a) - score(b))[0] || null;
+}
+pickVoice();
+speechSynthesis.onvoiceschanged = pickVoice; // Stimmen laden in Chrome asynchron
+
+function speak(el, force) {
+  speechSynthesis.cancel();
+  document.querySelectorAll(".say").forEach(b => b.textContent = "▶");
+  if (speaking === el && force) { speaking = null; return; } // zweiter Tipp = Stopp
+  speaking = el;
+  if (muted && !force) return;
+  const u = new SpeechSynthesisUtterance(el.speech);
+  u.lang = "de-DE"; u.rate = 1.05;
+  if (voice) u.voice = voice;
+  const b = el.querySelector(".say"); b.textContent = "❚❚";
+  u.onend = () => { b.textContent = "▶"; if (speaking === el) speaking = null; };
+  speechSynthesis.speak(u);
+}
+
+// Karte zu ≥60 % sichtbar → vorlesen; nahe am Ende → nachladen
+const io = new IntersectionObserver(es => es.forEach(e => {
+  if (!e.isIntersecting) return;
+  speak(e.target, false);
+  const cards = [...$("feed").querySelectorAll(".card")];
+  if (cards.indexOf(e.target) >= cards.length - 3) more();
+}), {threshold: .6});
+$("feed").onscroll = () => { const f = $("feed"); if (f.querySelector(".msg") && f.scrollTop + f.clientHeight >= f.scrollHeight - 5) more(); };
+
+function setMute() {
+  $("mute").textContent = muted ? "🔇 Ton aus" : "🔊 Ton an";
+  $("mute").setAttribute("aria-pressed", muted);
+}
+$("mute").onclick = () => { muted = !muted; store("wf-muted", muted); setMute(); muted ? speechSynthesis.cancel() : speaking && speak(speaking, true); };
+
+$("go").onclick = () => {
+  speechSynthesis.speak(new SpeechSynthesisUtterance("")); // entsperrt Audio auf iOS/Safari durch Klick
+  $("pick").style.display = "none"; $("feed").style.display = "block"; $("top").style.display = "flex";
+  $("feed").innerHTML = ""; seen.clear(); more();
+};
+$("back").onclick = () => {
+  speechSynthesis.cancel();
+  $("feed").style.display = "none"; $("top").style.display = "none"; $("pick").style.display = "block";
+};
+addEventListener("keydown", e => {
+  if ($("feed").style.display !== "block") return;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); $("feed").scrollBy({top: (e.key === "ArrowDown" ? 1 : -1) * innerHeight}); }
+});
+
+drawChips(); setMute();
+}
+</script>
+</body>
+</html>
