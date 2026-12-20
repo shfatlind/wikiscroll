@@ -100,7 +100,7 @@ async function fetchBatch() {
   if (!r.ok) throw new Error(r.status);
   const pages = Object.values((await r.json()).query?.pages || {});
   // nur Artikel mit Bild und genug Text, keine Duplikate
-  return pages.filter(x => x.thumbnail && x.extract?.length > 120 && !seen.has(x.pageid)).map(x => (seen.add(x.pageid), {...x, topic, extract: x.extract.replace(/^(Vorlage:\S+\s*)+/, "")}));
+  return pages.filter(x => x.thumbnail && x.extract?.length > 120 && !seen.has(x.pageid)).map(x => (seen.add(x.pageid), {...x, topic, extract: x.extract.replace(/^(Vorlage:[^\n]*\n)+/, "")}));
 }
 
 function card(x) {
